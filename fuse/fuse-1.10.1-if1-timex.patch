@@ -1,0 +1,62 @@
+ZX Interface 1 on the TC2068/TS2068 for Fuse 1.10.1 (TC2068ZXIF1 project).
+Apply in the fuse-1.10.1 source folder: patch -p1 < fuse-1.10.1-if1-timex.patch
+
+--- a/machines/machines_periph.c
++++ b/machines/machines_periph.c
+@@ -262,6 +262,9 @@
+   /* ZX Printer and Interface 2 available */
+   periph_set_present( PERIPH_TYPE_INTERFACE2, PERIPH_PRESENT_OPTIONAL );
+   periph_set_present( PERIPH_TYPE_ZXPRINTER_FULL_DECODE, PERIPH_PRESENT_OPTIONAL );
++
++  /* ZX Interface 1, through a Spectrum bus adaptor; see if1_timex_gated() */
++  periph_set_present( PERIPH_TYPE_INTERFACE1, PERIPH_PRESENT_OPTIONAL );
+ }
+ 
+ /* The set of peripherals available on the Pentagon and Scorpion */
+--- a/peripherals/if1.c
++++ b/peripherals/if1.c
+@@ -803,6 +803,26 @@
+   microdrives_restart();
+ 
+   return ret;
++}
++
++/* On the TC2068 and TS2068 the Interface 1 is connected through a bus
++   adaptor.  The IF1 decodes only A3 and A4, so on its own it would also
++   answer the Timex ports F4h (HSR, memory banking) and F5h/F6h (AY), and
++   reads of F4h would return the network line in bit 0, breaking bank
++   switching.  The adaptor passes /IORQ to the IF1 only when A0 and A1 are
++   both high, which leaves its ports E7h, EFh and F7h.  The adaptor also
++   drives the Timex BE line while the IF1 ROM is paged in.  The stock IF1
++   ROM does not work with the TC2068/TS2068 ROM; a patched one is needed. */
++static int
++if1_timex_gated( libspectrum_word port )
++{
++  switch( machine_current->machine ) {
++  case LIBSPECTRUM_MACHINE_TC2068:
++  case LIBSPECTRUM_MACHINE_TS2068:
++    return ( port & 0x0003 ) != 0x0003;
++  default:
++    return 0;
++  }
+ }
+ 
+ static libspectrum_byte
+@@ -810,6 +830,8 @@
+ {
+   libspectrum_byte ret = 0xff;
+ 
++  if( if1_timex_gated( port ) ) return 0xff;
++
+   *attached = 0xff; /* TODO: check this */
+ 
+   switch( decode_port( port ) )
+@@ -1043,6 +1065,8 @@
+ static void
+ if1_port_out( libspectrum_word port GCC_UNUSED, libspectrum_byte val )
+ {
++  if( if1_timex_gated( port ) ) return;
++
+ #ifdef IF1_DEBUG_NET_1
+   fprintf( stderr, "In if1_port_out( %%%d%d%d%d%d%d%d%d => 0x%04x ).\n", 
+ 	!!(val & 128), !!(val & 64), !!(val & 32), !!(val & 16),

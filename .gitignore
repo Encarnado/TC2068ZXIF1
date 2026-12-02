@@ -1,0 +1,10 @@
+# Sinclair/Amstrad material - not ours to publish
+*.rom
+src/if1-v2-original.asm
+docs/*.pdf
+docs/*.webp
+# generated
+build/
+tests/out/
+__pycache__/
+.DS_Store

@@ -1,0 +1,101 @@
+Headless test harness for the TC2068ZXIF1 tests (FUSE_AUTOKEY, FUSE_AUTOQUIT,
+FUSE_AUTODUMP). Only needed to run tests/regress.py; apply after the IF1 patch.
+
+--- a/spectrum.c
++++ b/spectrum.c
+@@ -24,11 +24,15 @@
+ #include "config.h"
+ 
+ #include "libspectrum.h"
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+ #include "compat.h"
+ #include "debugger/debugger.h"
+ #include "display.h"
+ #include "event.h"
++#include "fuse.h"
+ #include "keyboard.h"
+ #include "infrastructure/startup_manager.h"
+ #include "loader.h"
+@@ -136,6 +140,71 @@
+   startup_manager_register( STARTUP_MANAGER_MODULE_SPECTRUM, dependencies,
+                             ARRAY_SIZE( dependencies ), spectrum_init, NULL, 
+                             NULL );
++}
++
++/* Test harness for the TC2068ZXIF1 tests (not needed to use the IF1).
++   FUSE_AUTOKEY=<frame>:<key>,...  press <key> at <frame> for 4 frames; <key>
++                is a character, CR (ENTER), CS (CAPS SHIFT), SS (SYMBOL
++                SHIFT) or @reset (machine reset)
++   FUSE_AUTOQUIT=<frame>           quit at <frame>
++   FUSE_AUTODUMP=<hex>:<hexlen>:<file>  at the quit frame, write that memory */
++#define AUTOKEY_MAX 1024
++static int autokey_ready, autokey_count;
++static long autokey_clock, autoquit_at = -1;
++static long autokey_at[ AUTOKEY_MAX ];
++static int autokey_key[ AUTOKEY_MAX ];      /* -1: @reset */
++
++static void
++autokey_frame( void )
++{
++  int i;
++
++  if( !autokey_ready ) {
++    const char *spec = getenv( "FUSE_AUTOKEY" ), *q = getenv( "FUSE_AUTOQUIT" );
++    autokey_ready = 1;
++    if( q ) autoquit_at = atol( q );
++    while( spec && *spec && autokey_count < AUTOKEY_MAX ) {
++      char *end;
++      long frame = strtol( spec, &end, 10 );
++      int key;
++      if( end == spec || *end != ':' ) break;
++      spec = end + 1;
++      if( !strncmp( spec, "@reset", 6 ) ) { key = -1; spec += 6; }
++      else if( !strncmp( spec, "CR", 2 ) ) { key = KEYBOARD_Enter; spec += 2; }
++      else if( !strncmp( spec, "CS", 2 ) ) { key = KEYBOARD_Caps; spec += 2; }
++      else if( !strncmp( spec, "SS", 2 ) ) { key = KEYBOARD_Symbol; spec += 2; }
++      else key = (unsigned char)*spec++;
++      autokey_at[ autokey_count ] = frame;
++      autokey_key[ autokey_count++ ] = key;
++      if( *spec == ',' ) spec++;
++    }
++  }
++  if( !autokey_count && autoquit_at < 0 ) return;
++  autokey_clock++;
++
++  for( i = 0; i < autokey_count; i++ ) {
++    if( autokey_key[ i ] < 0 ) {
++      if( autokey_clock == autokey_at[ i ] ) machine_reset( 0 );
++    } else if( autokey_clock == autokey_at[ i ] ) {
++      keyboard_press( autokey_key[ i ] );
++    } else if( autokey_clock == autokey_at[ i ] + 4 ) {
++      keyboard_release( autokey_key[ i ] );
++    }
++  }
++
++  if( autokey_clock == autoquit_at ) {
++    const char *dump = getenv( "FUSE_AUTODUMP" );
++    unsigned int base, len, a;
++    char path[ 512 ];
++    if( dump && sscanf( dump, "%x:%x:%511s", &base, &len, path ) == 3 ) {
++      FILE *f = fopen( path, "wb" );
++      if( f ) {
++        for( a = 0; a < len; a++ ) fputc( readbyte_internal( base + a ), f );
++        fclose( f );
++      }
++    }
++    fuse_exiting = 1;
++  }
+ }
+ 
+ int
+@@ -169,6 +238,7 @@
+ 
+   loader_frame( frame_length );
+   phantom_typist_frame();
++  autokey_frame();
+ 
+   frames_since_reset++;
+ 
